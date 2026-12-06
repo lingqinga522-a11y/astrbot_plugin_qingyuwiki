@@ -20,5 +20,16 @@
     "description": "管理员 ID",
     "hint": "逗号分隔，允许执行 /wiki update。留空时只认平台管理员。",
     "default": ""
+  },
+  "use_llm": {
+    "type": "bool",
+    "description": "用模型生成回答",
+    "hint": "开启后先检索再让当前会话模型总结；失败会自动回退到片段检索。",
+    "default": true
+  },
+  "max_context_chars": {
+    "type": "int",
+    "description": "喂给模型的资料上限（字符）",
+    "default": 2400
   }
 }
