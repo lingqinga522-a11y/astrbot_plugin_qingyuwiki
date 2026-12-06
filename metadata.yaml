@@ -1,0 +1,9 @@
+name: astrbot_plugin_qingyuwiki
+display_name: 清屿 Wiki 查询
+desc: 检索清屿服务器文档，返回答案片段与原文链接，不生成、不编造
+short_desc: 带出处的 Wiki 检索
+version: v1.0.0
+author: ALingqing_
+repo: https://github.com/lingqinga522-a11y/astrbot_plugin_qingyuwiki
+astrbot_version: ">=4.16,<5"
+category: utility
