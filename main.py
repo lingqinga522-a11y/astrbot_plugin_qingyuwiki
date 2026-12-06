@@ -213,9 +213,10 @@ class QingyuWikiPlugin(Star):
 
         answer = await self._generate(event, payload, hits) if self.cfg.use_llm else None
         if answer:
+            quote = self.index.snippet(hits[0][1]["text"], payload, 90)
             yield _md_result(
                 event,
-                f"## {payload}\n\n{answer}",
+                f"## {payload}\n\n{answer}\n\n> 原文：{quote}",
                 self._sources_row(hits),
             )
             return
@@ -244,8 +245,11 @@ class QingyuWikiPlugin(Star):
 
         parts = []
         total = 0
-        for i, (_, d) in enumerate(hits, 1):
-            block = f"[{i}] {d['title']} / {d['section']}\n{d['text']}"
+        for i, (_, d) in enumerate(hits[:2], 1):
+            # 只给命中位置附近的段落，减少无关内容导致的误读
+            seg = self.index.snippet(d["text"], query, 320)
+            seg = seg.strip("…")
+            block = f"[{i}] {d['title']} / {d['section']}\n{seg}"
             remain = self.cfg.max_context_chars - total
             if remain <= 0:
                 break
@@ -255,16 +259,23 @@ class QingyuWikiPlugin(Star):
             return None
 
         system = (
-            "你是清屿服务器的文档助手。只能依据给定资料回答，"
-            "资料没有的内容就直说没有，不要编造，不要补充自己的推测。"
-            "回答用中文，控制在 5 行以内，必要时分点，不要整段照抄原文。"
+            "你是清屿服务器的文档助手。规则：\n"
+            "1. 只使用资料中明确写出的内容回答，不要推测、不要补充资料外的常识。\n"
+            "2. 资料没写就回答「文档里没有提到这个」，不要编。\n"
+            "3. 回答不超过 4 行，能用原文措辞就用原文措辞。\n"
+            "4. 不要输出「根据资料」之类的套话，直接说结论。"
         )
         prompt = (
             "资料：\n\n" + "\n\n".join(parts) +
-            f"\n\n问题：{query}\n\n请依据以上资料简要回答。"
+            f"\n\n问题：{query}\n\n依据资料回答。"
         )
         try:
-            resp = await provider.text_chat(prompt=prompt, system_prompt=system)
+            try:
+                resp = await provider.text_chat(
+                    prompt=prompt, system_prompt=system, temperature=0.2
+                )
+            except TypeError:
+                resp = await provider.text_chat(prompt=prompt, system_prompt=system)
             text = (getattr(resp, "completion_text", "") or "").strip()
             return text or None
         except Exception:
@@ -275,9 +286,10 @@ class QingyuWikiPlugin(Star):
     def _sources_row(hits) -> Comp.ActionRow:
         buttons = []
         for i, (_, d) in enumerate(hits, 1):
-            label = f"原文 {i}"
-            if d.get("section"):
-                label = f"{d['title'][:8]}·{d['section'][:8]}"
+            name = (d.get("section") or d.get("title") or "文档").strip()
+            if len(name) > 10:
+                name = name[:9] + "…"
+            label = f"原文{i}｜{name}"
             buttons.append(
                 Comp.Button(
                     id=f"qywiki:src:{i}",
