@@ -17,7 +17,16 @@ TABLE_SEP = re.compile(r"^\s*\|?[\s:|-]+\|?\s*$")
 
 
 def url_for(path: str, base: str = BASE_URL) -> str:
+    """把仓库相对路径映射到站点路径。
+
+    VitePress 的 srcDir 是仓库里的 `规则/`，所以这一层前缀要去掉；
+    README.md 是首页，映射到 base 本身。
+    """
     p = path.replace("\\", "/")
+    if p.startswith("规则/"):
+        p = p[len("规则/"):]
+    if p in ("README.md", "index.md"):
+        return base
     if p.endswith("index.md"):
         p = p[: -len("index.md")]
     elif p.endswith(".md"):
