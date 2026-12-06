@@ -19,6 +19,7 @@ from pathlib import Path
 import aiohttp
 
 from astrbot.api import AstrBotConfig, logger
+from astrbot.api import message_components as Comp
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Context, Star
 
@@ -46,6 +47,8 @@ class WikiConfig:
     snippet_len: int = 140
     wiki_base: str = "https://wiki.aqcraft.cn/"
     admin_ids: tuple[str, ...] = ()
+    use_llm: bool = True
+    max_context_chars: int = 2400
 
 
 def _load_config(raw: dict | None) -> WikiConfig:
@@ -56,6 +59,8 @@ def _load_config(raw: dict | None) -> WikiConfig:
         snippet_len=max(60, int(raw.get("snippet_len", 140) or 140)),
         wiki_base=str(raw.get("wiki_base", "https://wiki.aqcraft.cn/") or "").rstrip("/") + "/",
         admin_ids=tuple(x.strip() for x in ids.split(",") if x.strip()),
+        use_llm=bool(raw.get("use_llm", True)),
+        max_context_chars=max(500, int(raw.get("max_context_chars", 2400) or 2400)),
     )
 
 
@@ -206,6 +211,16 @@ class QingyuWikiPlugin(Star):
             )
             return
 
+        answer = await self._generate(event, payload, hits) if self.cfg.use_llm else None
+        if answer:
+            yield _md_result(
+                event,
+                f"## {payload}\n\n{answer}",
+                self._sources_row(hits),
+            )
+            return
+
+        # 回退：不生成，直接给检索片段
         lines = [f"## 检索「{payload}」", ""]
         for i, (_, d) in enumerate(hits, 1):
             head = d["title"] + (f" › {d['section']}" if d["section"] else "")
@@ -216,6 +231,62 @@ class QingyuWikiPlugin(Star):
             lines.append("")
         lines.append(f"*来源：{self.cfg.wiki_base}*")
         yield _md_result(event, "\n".join(lines))
+
+    async def _generate(self, event: AstrMessageEvent, query: str, hits) -> str | None:
+        """基于检索结果调用当前会话的模型生成回答；失败返回 None。"""
+        umo = str(getattr(event, "unified_msg_origin", "") or "")
+        try:
+            provider = self.context.get_using_provider(umo=umo)
+        except Exception:
+            provider = None
+        if provider is None:
+            return None
+
+        parts = []
+        total = 0
+        for i, (_, d) in enumerate(hits, 1):
+            block = f"[{i}] {d['title']} / {d['section']}\n{d['text']}"
+            remain = self.cfg.max_context_chars - total
+            if remain <= 0:
+                break
+            parts.append(block[:remain])
+            total += min(len(block), remain)
+        if not parts:
+            return None
+
+        system = (
+            "你是清屿服务器的文档助手。只能依据给定资料回答，"
+            "资料没有的内容就直说没有，不要编造，不要补充自己的推测。"
+            "回答用中文，控制在 5 行以内，必要时分点，不要整段照抄原文。"
+        )
+        prompt = (
+            "资料：\n\n" + "\n\n".join(parts) +
+            f"\n\n问题：{query}\n\n请依据以上资料简要回答。"
+        )
+        try:
+            resp = await provider.text_chat(prompt=prompt, system_prompt=system)
+            text = (getattr(resp, "completion_text", "") or "").strip()
+            return text or None
+        except Exception:
+            logger.exception(f"[{PLUGIN_NAME}] 模型生成失败，回退到检索片段")
+            return None
+
+    @staticmethod
+    def _sources_row(hits) -> Comp.ActionRow:
+        buttons = []
+        for i, (_, d) in enumerate(hits, 1):
+            label = f"原文 {i}"
+            if d.get("section"):
+                label = f"{d['title'][:8]}·{d['section'][:8]}"
+            buttons.append(
+                Comp.Button(
+                    id=f"qywiki:src:{i}",
+                    label=label[:20],
+                    action=Comp.Button.UrlAction(url=d["url"]),
+                    style=Comp.Button.Style.PRIMARY if i == 1 else Comp.Button.Style.DEFAULT,
+                )
+            )
+        return Comp.ActionRow(buttons=buttons, fallback_text="原文链接见上一条消息")
 
     # ------------------------------------------------ 更新
     async def _update_index(self) -> int:
@@ -243,7 +314,8 @@ def _payload(message: str) -> str:
     return parts[1].strip() if len(parts) > 1 else ""
 
 
-def _md_result(event: AstrMessageEvent, text: str):
-    result = event.plain_result(text)
+def _md_result(event: AstrMessageEvent, text: str, *rows: Comp.ActionRow):
+    chain = [Comp.Plain(text), *rows] if rows else [Comp.Plain(text)]
+    result = event.chain_result(chain)
     result.use_markdown(True)
     return result
