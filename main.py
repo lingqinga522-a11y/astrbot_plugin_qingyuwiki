@@ -149,10 +149,21 @@ class QingyuWikiPlugin(Star):
             self.data_dir = self.plugin_dir / "data"
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.index_file = self.data_dir / "docs.json"
-        if not self.index_file.exists():
-            bundled = self.plugin_dir / "docs.json"
-            if bundled.exists():
-                self.index_file.write_text(bundled.read_text(encoding="utf-8"), encoding="utf-8")
+        bundled = self.plugin_dir / "docs.json"
+        if bundled.exists():
+            # 插件目录里的索引视为发布版本：比数据目录新就覆盖，
+            # 避免升级后仍旧读取旧的 docs.json（旧 URL 映射）。
+            try:
+                need_copy = (
+                    not self.index_file.exists()
+                    or bundled.stat().st_mtime > self.index_file.stat().st_mtime
+                )
+            except OSError:
+                need_copy = True
+            if need_copy:
+                self.index_file.write_text(
+                    bundled.read_text(encoding="utf-8"), encoding="utf-8"
+                )
         self.index = WikiIndex(self._load_docs())
         logger.info(f"[{PLUGIN_NAME}] 已加载，{len(self.index.docs)} 个文档块")
 
