@@ -1,0 +1,24 @@
+{
+  "top_k": {
+    "type": "int",
+    "description": "返回条数",
+    "default": 3
+  },
+  "snippet_len": {
+    "type": "int",
+    "description": "摘要长度（字符）",
+    "default": 140
+  },
+  "wiki_base": {
+    "type": "string",
+    "description": "文档站点地址",
+    "hint": "用于拼接原文链接，末尾不需要斜杠。",
+    "default": "https://wiki.aqcraft.cn/"
+  },
+  "admin_ids": {
+    "type": "string",
+    "description": "管理员 ID",
+    "hint": "逗号分隔，允许执行 /wiki update。留空时只认平台管理员。",
+    "default": ""
+  }
+}
